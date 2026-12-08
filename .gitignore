@@ -1,0 +1,9 @@
+node_modules
+.DS_Store
+dist
+.env
+data
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.devvit

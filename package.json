@@ -1,0 +1,50 @@
+{
+  "private": true,
+  "name": "my-feed-puller",
+  "version": "0.0.0",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "cli": "bun run src/cli/index.ts",
+    "deploy": "bun run test:types && bun run lint && node --no-warnings=ExperimentalWarning ./node_modules/devvit/bin/devvit.js upload",
+    "dev": "node --no-warnings=ExperimentalWarning ./node_modules/devvit/bin/devvit.js playtest",
+    "launch": "bun run deploy && node --no-warnings=ExperimentalWarning ./node_modules/devvit/bin/devvit.js publish",
+    "lint": "eslint 'src/**/*.{ts,tsx}'",
+    "login": "node --no-warnings=ExperimentalWarning ./node_modules/devvit/bin/devvit.js login",
+    "whoami": "node --no-warnings=ExperimentalWarning ./node_modules/devvit/bin/devvit.js whoami",
+    "prettier": "prettier --write .",
+    "type-check": "tsc --build",
+    "test:types": "tsc --build",
+    "test:unit": "bun test src"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "dependencies": {
+    "@devvit/start": "0.15.4",
+    "@devvit/web": "0.15.4",
+    "@hono/node-server": "2.1.6",
+    "devvit": "0.15.4",
+    "hono": "4.13.17",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "^24.13.3",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "eslint": "10.14.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "eslint-plugin-react-refresh": "0.5.7",
+    "globals": "17.14.0",
+    "prettier": "3.9.10",
+    "tailwindcss": "4.3.5",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.72.2",
+    "vite": "8.3.7"
+  }
+}
