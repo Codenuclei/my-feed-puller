@@ -12,6 +12,12 @@ import type {
 } from '../shared/api';
 import type { SearchQueryOptions } from '../shared/searchEngine';
 import { FeedSearchEngine } from '../shared/searchEngine';
+import type {
+  CanonicalStoryRecord,
+  IngestResult,
+  MinimalIngressEnvelope,
+} from '../shared/dockyard';
+import { DockyardCanonicalRegistry } from '../shared/dockyard';
 import { normalizeSubredditName, pullCliFeed } from './redditCliClient';
 
 const PROJECT_ROOT = path.resolve(import.meta.dirname, '..', '..');
@@ -50,9 +56,16 @@ const isFeedPostItem = (value: unknown): value is FeedPostItem =>
   'title' in value &&
   typeof value.title === 'string';
 
+const isCanonicalStoryRecord = (value: unknown): value is CanonicalStoryRecord =>
+  typeof value === 'object' &&
+  value !== null &&
+  'canonicalId' in value &&
+  typeof value.canonicalId === 'string';
+
 export class CentralFeedStore {
   private db: Database;
   private engine = new FeedSearchEngine();
+  private dockyard = new DockyardCanonicalRegistry();
   private lastUpdatedAt: string | null = null;
 
   constructor(dbPath = DB_PATH) {
@@ -101,6 +114,27 @@ export class CentralFeedStore {
     this.db.run(
       'CREATE INDEX IF NOT EXISTS idx_posts_score ON indexed_posts(score DESC);'
     );
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS canonical_stories (
+        canonical_id TEXT PRIMARY KEY,
+        canonical_url TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        slop_verdict TEXT NOT NULL,
+        sightings_count INTEGER NOT NULL DEFAULT 1,
+        payload_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `);
+    this.db.run(
+      'CREATE INDEX IF NOT EXISTS idx_stories_url ON canonical_stories(canonical_url);'
+    );
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS webhook_idempotency (
+        idem_key TEXT PRIMARY KEY,
+        canonical_id TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    `);
   }
 
   private seedDefaultsIfEmpty(): void {
@@ -141,6 +175,30 @@ export class CentralFeedStore {
       }
     }
     this.engine.upsertMany(posts);
+
+    const storyRows = this.db
+      .query<{ payload_json: string }>(
+        'SELECT payload_json FROM canonical_stories ORDER BY updated_at DESC'
+      )
+      .all();
+    const stories: CanonicalStoryRecord[] = [];
+    for (const row of storyRows) {
+      try {
+        const parsed: unknown = JSON.parse(row.payload_json);
+        if (isCanonicalStoryRecord(parsed)) stories.push(parsed);
+      } catch {
+        // Ignore malformed row
+      }
+    }
+    const idemRows = this.db
+      .query<{ idem_key: string; canonical_id: string }>(
+        'SELECT idem_key, canonical_id FROM webhook_idempotency'
+      )
+      .all();
+    this.dockyard.hydrate(
+      stories,
+      idemRows.map((r) => [r.idem_key, r.canonical_id])
+    );
   }
 
   get indexedCount(): number {
@@ -381,5 +439,64 @@ export class CentralFeedStore {
 
   suggest(prefix: string, limit = 8): SuggestResponse {
     return this.engine.suggest(prefix, limit);
+  }
+
+  ingestWebhookEnvelope(envelope: MinimalIngressEnvelope): IngestResult {
+    const result = this.dockyard.ingestEnvelope(envelope);
+    if (result.action === 'deduplicated_idempotency') {
+      return result;
+    }
+
+    const now = new Date().toISOString();
+    const idemKey =
+      envelope.idempotencyKey ?? `${envelope.platform}:${envelope.sourceId}`;
+
+    this.db
+      .query(
+        'INSERT OR IGNORE INTO webhook_idempotency (idem_key, canonical_id, created_at) VALUES (?, ?, ?)'
+      )
+      .run(idemKey, result.canonicalId, now);
+
+    this.db
+      .query(
+        `
+      INSERT INTO canonical_stories (
+        canonical_id, canonical_url, content_hash, slop_verdict,
+        sightings_count, payload_json, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(canonical_id) DO UPDATE SET
+        sightings_count = excluded.sightings_count,
+        payload_json = excluded.payload_json,
+        updated_at = excluded.updated_at
+    `
+      )
+      .run(
+        result.canonicalId,
+        result.story.canonicalUrl,
+        result.story.contentHash,
+        result.story.slopVerdict,
+        result.story.sightings.length,
+        JSON.stringify(result.story),
+        now
+      );
+
+    if (result.story.slopVerdict !== 'YES') {
+      this.upsertPosts([result.story.primaryPost]);
+    }
+    return result;
+  }
+
+  getCanonicalStories(includeSlop = false): CanonicalStoryRecord[] {
+    return this.dockyard
+      .getAllStories()
+      .filter((s) => includeSlop || s.slopVerdict !== 'YES');
+  }
+
+  getCanonicalStory(canonicalId: string): CanonicalStoryRecord | undefined {
+    return this.dockyard.getStory(canonicalId);
+  }
+
+  lookupWayback(url: string): CanonicalStoryRecord | undefined {
+    return this.dockyard.lookupWayback(url);
   }
 }

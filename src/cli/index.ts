@@ -16,6 +16,7 @@ import type {
 } from '../shared/api';
 import { parseSearchSort } from '../shared/searchEngine';
 import { parseSearchQueryParams } from '../shared/searchParams';
+import { parseMinimalIngressEnvelope } from '../shared/dockyard';
 import { CentralFeedStore } from './centralStore';
 import {
   clampLimit,
@@ -388,6 +389,98 @@ const startLocalCliServer = async (
     const limit = clampLimit(c.req.query('limit'), 8);
     const result = store.suggest(prefix, limit);
     return c.json<SuggestResponse>(result);
+  });
+
+  app.post('/api/webhooks/ingest/:platform', async (c) => {
+    const platformParam = c.req.param('platform');
+    let parsedBody: unknown;
+    try {
+      parsedBody = await c.req.json();
+    } catch {
+      return c.json<ApiErrorResponse>(
+        { status: 'error', message: 'Invalid JSON payload' },
+        400
+      );
+    }
+    const envelope = parseMinimalIngressEnvelope(
+      platformParam,
+      parsedBody,
+      c.req.header('idempotency-key')
+    );
+    if (!envelope) {
+      return c.json<ApiErrorResponse>(
+        {
+          status: 'error',
+          message:
+            'Invalid envelope: valid platform, sourceId, title, and url are required.',
+        },
+        400
+      );
+    }
+    const result = store.ingestWebhookEnvelope(envelope);
+    return c.json({
+      type: 'webhook-ingest',
+      action: result.action,
+      canonicalId: result.canonicalId,
+      minimalBytes: result.minimalBytes,
+      slopVerdict: result.story.slopVerdict,
+      aiGeneratedWarn: result.story.aiGeneratedWarn,
+      verificationStatus: result.story.verificationStatus,
+      sightingsCount: result.story.sightings.length,
+      platformsSeen: result.story.platformsSeen,
+      wayback: result.story.wayback,
+    });
+  });
+
+  app.get('/api/dockyard/stories', (c) => {
+    const includeSlop = c.req.query('includeSlop') === '1';
+    const stories = store.getCanonicalStories(includeSlop);
+    return c.json({
+      type: 'dockyard-stories',
+      totalStories: stories.length,
+      stories,
+    });
+  });
+
+  app.get('/api/dockyard/stories/:canonicalId/sightings', (c) => {
+    const canonicalId = c.req.param('canonicalId');
+    const story = store.getCanonicalStory(canonicalId);
+    if (!story) {
+      return c.json<ApiErrorResponse>(
+        { status: 'error', message: 'Canonical story not found' },
+        404
+      );
+    }
+    return c.json({
+      type: 'story-sightings',
+      canonicalId,
+      platformsSeen: story.platformsSeen,
+      sightings: story.sightings,
+      wayback: story.wayback,
+    });
+  });
+
+  app.get('/api/dockyard/wayback', (c) => {
+    const rawUrl = c.req.query('url') ?? '';
+    if (!rawUrl.trim()) {
+      return c.json<ApiErrorResponse>(
+        { status: 'error', message: 'url query param is required' },
+        400
+      );
+    }
+    const story = store.lookupWayback(rawUrl);
+    if (!story) {
+      return c.json<ApiErrorResponse>(
+        { status: 'error', message: 'No archived snapshot found' },
+        404
+      );
+    }
+    return c.json({
+      type: 'wayback-lookup',
+      canonicalId: story.canonicalId,
+      wayback: story.wayback,
+      slopVerdict: story.slopVerdict,
+    });
   });
 
   app.get('/api/feed', async (c) => {

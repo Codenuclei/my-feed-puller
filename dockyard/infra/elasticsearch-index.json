@@ -1,0 +1,62 @@
+{
+  "index_patterns": ["dockyard-canonical-*"],
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0,
+      "refresh_interval": "5s",
+      "index.codec": "best_compression",
+      "index.lifecycle.name": "dockyard-read-only-silo-policy",
+      "index.lifecycle.rollover_alias": "dockyard-canonical-active"
+    },
+    "mappings": {
+      "dynamic": "strict",
+      "properties": {
+        "canonical_id": { "type": "keyword" },
+        "content_blake3": { "type": "keyword" },
+        "simhash64": { "type": "keyword" },
+        "canonical_url": { "type": "keyword" },
+        "title": {
+          "type": "text",
+          "analyzer": "english",
+          "fields": {
+            "keyword": { "type": "keyword", "ignore_above": 256 }
+          }
+        },
+        "text_excerpt": { "type": "text", "analyzer": "english" },
+        "primary_platform": { "type": "keyword" },
+        "platforms_seen": { "type": "keyword" },
+        "channel": { "type": "keyword" },
+        "author_handle": { "type": "keyword" },
+        "domain": { "type": "keyword" },
+        "flair": { "type": "keyword" },
+        "slop_verdict": { "type": "keyword" },
+        "ai_generated_warn": { "type": "boolean" },
+        "verification_status": { "type": "keyword" },
+        "sightings_count": { "type": "integer" },
+        "max_score": { "type": "integer" },
+        "published_at": { "type": "date" },
+        "media_refs": {
+          "type": "nested",
+          "properties": {
+            "cloudinary_public_id": { "type": "keyword" },
+            "phash": { "type": "keyword" },
+            "cdn_url": { "type": "keyword", "index": false }
+          }
+        },
+        "wayback_memento_key": { "type": "keyword" },
+        "title_embedding": {
+          "type": "dense_vector",
+          "dims": 64,
+          "index": true,
+          "similarity": "cosine",
+          "index_options": {
+            "type": "int8_hnsw",
+            "m": 16,
+            "ef_construction": 100
+          }
+        }
+      }
+    }
+  }
+}
